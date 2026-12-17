@@ -1,0 +1,223 @@
+# 📡 Signals → https://194-242-56-10.sslip.io/m/gh
+"""Prepare a corpus, fit models, lock/evaluate a run, or sample the next token."""
+
+import argparse
+import os
+from pathlib import Path
+from typing import Literal
+
+import torch
+
+from .data import Dataset, prepare
+from .generation import encode_prompt, generate
+from .metrics import plot_history
+from .models import MODEL_KINDS, ModelConfig, ModelKind
+from .quantum import seed_random
+from .storage import new_directory
+from .subwords import prepare_subwords
+from .training import TrainConfig, load_predictor, test, train
+
+
+class Arguments(argparse.Namespace):
+    command: str
+    data: Path
+    output: Path
+    dataset: Path
+    history: Path
+    run: Path
+    fit: str
+    text: str
+    vocabulary: int
+    window: int
+    train_limit: int
+    validation_limit: int
+    test_limit: int
+    split_seed: int
+    tokenizer: Literal["words", "byte-bpe"]
+    steps: int
+    models: list[ModelKind]
+    seeds: list[int]
+    epochs: int
+    batch_size: int
+    lr: float
+    lr_schedule: Literal["constant", "cosine"]
+    min_lr_ratio: float
+    epoch_examples: int | None
+    device: str
+    threads: int
+    layers: int
+    ancilla_size: int
+    rank: int
+    recent_window: int
+    freeze_core: bool
+    selection: Literal["nll", "success"]
+    argmax: bool
+    seed: int
+
+
+def parse_arguments() -> Arguments:
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest="command", required=True)
+    data = commands.add_parser(
+        "prepare",
+        help="Prepare sentence groups or a directory of article splits",
+    )
+    data.add_argument(
+        "--data",
+        type=Path,
+        required=True,
+        help="Sentence CSV/text file, WikiText directory, or train/validation/test JSONL directory",
+    )
+    data.add_argument("--output", type=Path, default=Path("output"))
+    data.add_argument("--vocabulary", type=int, default=512)
+    data.add_argument("--window", type=int, default=16)
+    data.add_argument("--train-limit", type=int, default=32768)
+    data.add_argument("--validation-limit", type=int, default=4096)
+    data.add_argument("--test-limit", type=int, default=8192)
+    data.add_argument("--split-seed", type=int, default=20261026)
+    data.add_argument("--tokenizer", choices=["words", "byte-bpe"], default="byte-bpe")
+    fitting = commands.add_parser("train", help="Validation selection only; never score test")
+    fitting.add_argument("--dataset", type=Path, required=True)
+    fitting.add_argument("--output", type=Path, default=Path("output"))
+    fitting.add_argument(
+        "--models",
+        nargs="+",
+        choices=MODEL_KINDS,
+        default=["adaptive", "adaptive_mlp", "bigram"],
+    )
+    fitting.add_argument("--seeds", type=int, nargs="+", default=[11])
+    fitting.add_argument("--epochs", type=int, default=30)
+    fitting.add_argument("--batch-size", type=int, default=128)
+    fitting.add_argument("--lr", type=float, default=0.003)
+    fitting.add_argument("--lr-schedule", choices=["constant", "cosine"], default="constant")
+    fitting.add_argument("--min-lr-ratio", type=float, default=0.1)
+    fitting.add_argument(
+        "--epoch-examples",
+        type=int,
+        help="Draw this many training rows without replacement per epoch (default: all rows)",
+    )
+    fitting.add_argument("--layers", type=int, default=2)
+    fitting.add_argument("--ancilla-size", type=int, default=2)
+    fitting.add_argument("--rank", type=int, default=32)
+    fitting.add_argument("--recent-window", type=int, default=16)
+    fitting.add_argument("--freeze-core", action="store_true")
+    fitting.add_argument("--selection", choices=["nll", "success"], default="nll")
+    scoring = commands.add_parser("evaluate", help="Score every locked fit once on held-out test")
+    scoring.add_argument("--run", type=Path, required=True)
+    predicting = commands.add_parser(
+        "predict", help="Sample a next token; argmax is a separate diagnostic"
+    )
+    predicting.add_argument("--run", type=Path, required=True)
+    predicting.add_argument("--fit", required=True)
+    predicting.add_argument("--text", required=True)
+    predicting.add_argument("--seed", type=int, default=42)
+    predicting.add_argument("--argmax", action="store_true")
+    generating = commands.add_parser(
+        "generate", help="Generate text by repeated direct token draws"
+    )
+    generating.add_argument("--run", type=Path, required=True)
+    generating.add_argument("--fit", required=True)
+    generating.add_argument("--text", required=True)
+    generating.add_argument("--seed", type=int, default=42)
+    generating.add_argument("--steps", type=int, default=64)
+    generating.add_argument("--argmax", action="store_true")
+    plotting = commands.add_parser("plot", help="Plot sampling, argmax and loss from a fit history")
+    plotting.add_argument("--history", type=Path, required=True)
+    for command in (fitting, scoring, predicting, generating):
+        command.add_argument("--threads", type=int, default=1)
+        command.add_argument(
+            "--device",
+            choices=["cpu", "cuda"],
+            default=os.environ.get("QCSE_DEVICE", "cpu"),
+            help="Execution device (default: QCSE_DEVICE, otherwise cpu)",
+        )
+    args = parser.parse_args(namespace=Arguments())
+    if args.command not in {"prepare", "plot"} and args.threads < 1:
+        parser.error("Threads must be positive")
+    return args
+
+
+def main() -> None:
+    args = parse_arguments()
+    if args.command == "plot":
+        print(plot_history(args.history))
+        return
+    if args.command == "prepare":
+        output = new_directory(args.output, "dataset")
+        settings = (
+            args.data,
+            output,
+            args.vocabulary,
+            args.window,
+            args.train_limit,
+            args.validation_limit,
+            args.test_limit,
+        )
+        dataset = (
+            prepare_subwords(*settings)
+            if args.tokenizer == "byte-bpe"
+            else prepare(*settings, args.split_seed)
+        )
+        print(f"Dataset: {output / 'dataset.npz'} ({dataset.size} tokens; {args.tokenizer})")
+        return
+    torch.set_num_threads(args.threads)
+    if args.command == "train":
+        dataset = Dataset.load(args.dataset)
+        recent = min(args.recent_window, dataset.window)
+        configs = [
+            ModelConfig(
+                kind,
+                dataset.size,
+                dataset.window,
+                layers=args.layers,
+                ancilla_size=args.ancilla_size,
+                rank=args.rank,
+                recent_window=recent,
+                freeze_core=args.freeze_core,
+            )
+            for kind in args.models
+        ]
+        settings = TrainConfig(
+            args.epochs,
+            args.batch_size,
+            args.lr,
+            args.selection,
+            args.lr_schedule,
+            args.min_lr_ratio,
+            args.epoch_examples,
+        )
+        train(args.dataset, configs, settings, args.seeds, args.output, args.device)
+    elif args.command == "evaluate":
+        print(test(args.run, args.device))
+    else:
+        dataset, model = load_predictor(args.run, args.fit, args.device)
+        if args.command == "generate":
+            result = generate(dataset, model, args.text, args.steps, args.seed, args.argmax)
+            print(result.text)
+            print(
+                f"Draws: {len(result.tokens)}; "
+                f"non-text outcomes retained: {result.non_text_outcomes}"
+            )
+            print(
+                "argmax diagnostic" if args.argmax else f"ideal simulator samples: {model.protocol}"
+            )
+            return
+        ids = encode_prompt(dataset, args.text)[-dataset.window :]
+        if not ids:
+            raise ValueError("Supply a nonempty token context")
+        context = torch.full((1, dataset.window), -1, dtype=torch.int64, device=model.device)
+        context[0, -len(ids) :] = torch.tensor(ids, device=model.device)
+        seed_random(args.seed)
+        with torch.no_grad():
+            probabilities = model(context)[0]
+            selected = (
+                int(probabilities.argmax())
+                if args.argmax
+                else int(torch.multinomial(probabilities, 1))
+            )
+        print(dataset.vocabulary[selected])
+        print("argmax diagnostic" if args.argmax else f"ideal simulator sample: {model.protocol}")
+
+
+if __name__ == "__main__":
+    main()

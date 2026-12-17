@@ -1,0 +1,15 @@
+% Training configuration beside the loss chart: one item per group, keys above values.
+% Fit time: 1,999 and 2,001 s for seeds 22 and 33 on an A100 1g.10gb slice
+% (docs/experiments/coverage-seeds-validation.csv); seed 11 ran earlier, time not logged.
+% Split: 2,097,152 training positions (30.57% of the training transitions), 4,096 validation
+% and 8,192 test targets (test unscored), output/data/full.npz.
+% Items spread over the chart height: 1 mm between key and value, \setupgap between items.
+{\setlength{\parskip}{0pt}\RaggedRight
+\newcommand{\setupitem}[2]{{\fontsize{21}{26}\selectfont\color{navy!60}#1\par}\vspace{1mm}
+	{\fontsize{26}{31}\selectfont\color{navy}#2\par}}
+\newcommand{\setupgap}{\vspace{8.2mm}}
+\setupitem{Seeds and updates}{3 seeds, 30,720 updates}\setupgap
+\setupitem{Train / validation / test}{2.1 M / 4,096 / 8,192}\setupgap
+\setupitem{Batch size}{512}\setupgap
+\setupitem{Optimizer}{Adam, rate 0.003}\setupgap
+\setupitem{Classical GPU, A100 10 GB slice}{33 min per fit}\par}

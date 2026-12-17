@@ -1,0 +1,46 @@
+% Why the QCSE score misleads: published half-bit score, an illustrative 14-bit code,
+% then the exact-match metric (every bit matches) that we use.
+% Published: 85.8% vs CBOW 70.0% (report related-work table). Half-bit chance 1/2,
+% constant prior 96.5% (57-target audit, tab:audit); exact word 1.068% (tab:qcse-other).
+\frenchspacing
+\begin{tikzpicture}[x=1mm,y=1mm,
+		bit/.style={anchor=center,minimum width=10.5mm,minimum height=12.5mm,inner sep=0pt,
+				font=\sffamily\fontsize{27}{30}\selectfont,line width=1.8pt},
+		hit/.style={bit,draw=passgreen,text=passgreen},
+		miss/.style={bit,draw=missamber,text=missamber,fill=missamber!10},
+		plain/.style={bit,draw=navy!45,text=navy},
+		rowlabel/.style={anchor=west,font=\chartfont,text=navy,inner sep=0pt},
+		verdict/.style={anchor=north west,font=\sffamily\fontsize{29}{41}\selectfont,
+				text=navy,text width=365.5mm,align=left,inner sep=0pt}]
+	\path[use as bounding box] (0,-231) rectangle (365.5,8);
+	\node[anchor=west,font=\sffamily\bfseries\fontsize{38}{42}\selectfont,text=navy,inner sep=0pt]
+	at (0,0) {Why half-bit scores are not enough};
+	\node[verdict] at (0,-14) {\textbf{QCSE paper [1]:} reaches 85.8\% on its half-bit score, against 70.0\% for a continuous
+		bag-of-words (CBOW) baseline.};
+	% Illustrative 14-bit word code.
+	\node[rowlabel] at (0,-59) {Target};
+	\node[rowlabel] at (0,-76) {Prediction};
+	\foreach \t/\p [count=\i] in {1/1,0/1,1/1,1/0,0/0,0/1,1/1,0/0,0/1,1/1,1/0,1/1,0/1,1/1}{
+			\node[plain] at (62+\i*13,-59) {\t};
+			\ifnum\t=\p \node[hit] at (62+\i*13,-76) {\p};
+			\else \node[miss] at (62+\i*13,-76) {\p};\fi}
+	\node[rowlabel,text=passgreen] at (256,-76) {8/14 = 57\% > 50\%};
+	\node[verdict] at (0,-95) {\textbf{Half-bit (paper):} counted correct. Random bits pass 50\%,
+		a constant guess 96.5\% on our audit.};
+	\node[verdict] at (0,-136) {\textbf{Exact match (ours):} every bit must match.};
+	% Same target, every bit matched.
+	\node[rowlabel] at (0,-166) {Target};
+	\node[rowlabel] at (0,-183) {Match};
+	\foreach \t [count=\i] in {1,0,1,1,0,0,1,0,0,1,1,1,0,1}{
+			\node[plain] at (62+\i*13,-166) {\t};
+			\node[hit] at (62+\i*13,-183) {\t};}
+	\node[rowlabel,text=passgreen] at (256,-183) {14/14 = 100\%};
+	\node[rowlabel] at (0,-200) {One bit off};
+	\foreach \t/\p [count=\i] in {1/1,0/0,1/1,1/1,0/0,0/0,1/1,0/0,0/1,1/1,1/1,1/1,0/0,1/1}{
+			\ifnum\t=\p \node[hit] at (62+\i*13,-200) {\p};
+			\else \node[miss] at (62+\i*13,-200) {\p};\fi}
+	\node[rowlabel,text=missamber] at (256,-200) {13/14 = 93\% < 100\%};
+	\node[anchor=base west,font=\sffamily\fontsize{29}{41}\selectfont,text=navy,inner sep=0pt]
+	at (0,-226) {QCSE reaches {\bfseries\fontsize{44}{50}\selectfont\color{navy}1.07\%}
+		(10,864 words, held-out test).};
+\end{tikzpicture}

@@ -1,0 +1,694 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage[english]{babel}
+\usepackage[a4paper,margin=2.4cm]{geometry}
+\usepackage{amsmath,amssymb,mathtools}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{tabularx}
+\usepackage{array}
+\usepackage{enumitem}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,calc,quantikz2}
+\usepackage{pgfplots}
+\pgfplotsset{compat=1.18}
+\usepackage{caption}
+\usepackage{subcaption}
+\usepackage{microtype}
+\usepackage{placeins}
+\usepackage{float}
+\usepackage[hidelinks]{hyperref}
+\usepackage[nameinlink,capitalise]{cleveref}
+\ifdefined\bodyonlyflag
+  \usepackage{comment}
+  \excludecomment{figure}
+  \excludecomment{figure*}
+  \excludecomment{table}
+\fi
+
+\captionsetup{font=small,labelfont=bf}
+\setlist{itemsep=0.15em,topsep=0.3em}
+\renewcommand{\arraystretch}{1.15}
+\setlength{\floatsep}{18pt plus 4pt minus 2pt}
+\setlength{\intextsep}{16pt plus 4pt minus 2pt}
+\newcolumntype{L}{>{\raggedright\arraybackslash}X}
+\newcolumntype{P}[1]{>{\raggedright\arraybackslash}p{#1}}
+\providecommand{\ket}[1]{\lvert #1\rangle}
+\providecommand{\bra}[1]{\langle #1\rvert}
+\DeclareMathOperator{\diag}{diag}
+
+\begin{document}
+
+\noindent
+\begin{minipage}[c]{0.5\textwidth}
+  \includegraphics[height=2.0cm]{logos/CS.png}
+\end{minipage}%
+\hfill
+\begin{minipage}[c]{0.45\textwidth}
+  \raggedleft
+  \includegraphics[height=1.15cm]{logos/L2S_logo.png}
+\end{minipage}
+
+\vspace{0.8em}
+\begin{center}
+  {\LARGE\bfseries Quantum semantics and language models:\\[0.2em]
+    from the semiotic square to trainable\\[0.2em] Hamiltonian predictors\par}
+  \vspace{0.9em}
+  {\large Ethan Bandasack \quad Malo Leroy \quad Thierry Zhang\par}
+  \vspace{0.3em}
+  {\small CentraleSupélec, Université Paris-Saclay \textperiodcentered{} Laboratoire des Signaux et Systèmes (L2S)\par
+    Filière métiers de la recherche, étude de cas 21 \textperiodcentered{} Supervisor: Zeno Toffano \textperiodcentered{} September 2026\par}
+\end{center}
+
+\begin{abstract}
+  \noindent
+  Quantum semantics aims to describe meaning with Hilbert spaces, operators and measurement: the semiotic square of structural semantics can be written with Pauli operators, and compositional grammar shares its algebra with quantum circuits. Recent proposals go further and train quantum circuits for language prediction. We surveyed this literature and asked whether a trainable quantum component improves prediction over classical controls given the same information and training exposure. We reimplemented the Quantum Context-Sensitive Embedding (QCSE) model, tested learned circuit features against MLP and BERT references trained from scratch, and built predictors in which a learned Hamiltonian evolves a prepared state before Born-rule readout. All experiments are noiseless simulations run on classical CPUs and GPUs, not on quantum hardware. On a miniature audit, a constant bit prior outperforms QCSE on its published metric, which accepts predictions with only half the target bits correct. At full word-level scale, QCSE recovers only $1.07\%$ of words exactly. With learned inputs and a classical output layer, trained circuits perform close to the identity circuit, while an MLP leads on every reported metric. Direct Hamiltonian predictors learn, and retaining input interference improves on a separately trained control that removes it. On WikiText-2 with a 4,096-token subword vocabulary, the three-seed mean top-1 validation accuracy is $3.74\%$ for raw QCSE and about $49\%$ for both a 16-qubit Hamiltonian and its matched MLP, against $41\%$ for always predicting a space. The MLP has higher sampling success ($41.99\%$ against $37.32\%$) and higher accuracy on non-whitespace tokens. Sampled continuations of both remain incoherent. These results motivate separating the effects of encoding, quantum dynamics and readout, and testing semantic relation constraints directly.
+\end{abstract}
+
+\section{Introduction}
+
+Statistical language models capture context well. How they represent relations between meanings, such as contradiction, antonymy or inclusion, is another matter: these relations stay implicit in their weights. Quantum semantics makes them explicit. Meanings become vectors in a Hilbert space, semantic relations become operators, and reading a text is modelled as a measurement~\cite{galofaro2018,dubois2026}. Compositional distributional semantics adds a principled way of combining word meanings according to grammar, with the same categorical structure as quantum processes~\cite{coecke2010}. The case study asked how this formal rigour could be combined with the computational power of neural networks.
+
+Trainable quantum circuits sit between these formal proposals and modern language models. QCSE~\cite{varmantchaonala2026} learns context-sensitive word representations directly from corpus statistics. Other works build transformer components from quantum circuits~\cite{liao2024,kong2025,khatri2024} or add quantum-inspired attention to small generative models~\cite{kuznetsov2026}. Their evaluations range from tiny sentence collections to language-modelling benchmarks. Classical comparisons exist, but attributing any gain to the quantum component also requires controls that remove or freeze it.
+
+We therefore asked: \emph{does a trainable quantum component improve token prediction over classical controls given the same information and training exposure?} A token is a word in our first studies and a byte or subword in the last. We started from QCSE, whose metric turned out to reward label statistics. We then gave the circuit learned inputs and compared it with classical networks. When the circuit still contributed little, we removed the classical output layer and let a learned Hamiltonian predict the next token by measurement. This report contributes:
+\begin{enumerate}[label=(\roman*)]
+  \item a short synthesis separating quantum-like semantics from trained quantum models (\cref{sec:background});
+  \item an audit of QCSE, showing that its published metric does not measure word recovery;
+  \item a benchmark of circuits with a classical output layer against MLP and BERT references trained from scratch, using left-only and bidirectional contexts, respectively four previous words and two words on each side;
+  \item Hamiltonian predictors with Born-rule readout, developed step by step up to subword prediction on WikiText-2.
+\end{enumerate}
+All experiments are noiseless simulations on classical hardware. Methods and results follow in \cref{sec:methods,sec:results}, with discussion in \cref{sec:discussion}. Equations, extended results and configurations are in Appendices~\ref{app:math}, \ref{app:results} and~\ref{app:config}.
+
+\section{Background}
+\label{sec:background}
+
+\paragraph{Quantum-like semantics.}
+Galofaro, Toffano and Doan build word vectors from a Hyperspace Analogue to Language (HAL) co-occurrence matrix and read the relation between two words through Pauli observables~\cite{galofaro2018}. A correlation of $+1$ suggests that the words support each other in the text, $-1$ that they are opposed. The authors relate these operators to the semiotic square of Greimas, which organises a semantic category into contraries, contradictories and implications.
+
+Dubois and Toffano make the correspondence explicit (\cref{fig:square}): $\sigma_z$ relates the contraries $S_1/S_2$, $\sigma_x$ the contradictories $S_1/\neg S_1$, and $\sigma_y$ the inclusion $S_1\to\neg S_2$. Eigenlogic reads logical propositions as operators whose eigenvalues are truth values~\cite{dubois2026,toffano2020}. The Pauli vocabulary separates relations that a cosine similarity confuses, since antonyms often share contexts. The square is a one-qubit picture, whereas Galofaro et al.'s paired-word construction has two binary outcomes, hence four basis states and two qubits~\cite{galofaro2018}. How a document should set the amplitudes of these four states, and how well the operators recover annotated relations, remain open.
+
+\begin{figure}[!tb]
+  \centering
+  \begin{tikzpicture}[
+      node distance=2.4cm and 5.2cm,
+      term/.style={font=\normalsize},
+      rel/.style={font=\small, fill=white, inner sep=1.5pt}]
+    \node[term] (s1) {$S_1$ \small(\emph{female})};
+    \node[term, right=of s1] (s2) {$S_2$ \small(\emph{male})};
+    \node[term, below=of s1] (ns2) {$\neg S_2$ \small(\emph{non-male})};
+    \node[term, below=of s2] (ns1) {$\neg S_1$ \small(\emph{non-female})};
+    \draw[<->, thick] (s1) -- node[rel, above] {contraries, $\sigma_z$} (s2);
+    \draw[<->, thick, dashed] (ns2) -- node[rel, below] {subcontraries} (ns1);
+    \draw[<->, thick] (s1) -- (ns1);
+    \draw[<->, thick] (s2) -- (ns2);
+    \node[rel] at ($(s1)!0.5!(ns1)$) {contradictories, $\sigma_x$};
+    \draw[-{Latex}, thick] (s1) -- node[rel, left] {inclusion, $\sigma_y$} (ns2);
+    \draw[-{Latex}, thick] (s2) -- node[rel, right] {inclusion} (ns1);
+  \end{tikzpicture}
+  \caption{Semiotic square with the Pauli operators associated with each relation by Dubois and Toffano~\cite{dubois2026}, following Galofaro et al.~\cite{galofaro2018}. The example terms are Dubois and Toffano's.}
+  \label{fig:square}
+\end{figure}
+
+\paragraph{Compositional semantics.}
+DisCoCat lifts the type reductions of a pregroup grammar to linear maps, so that the meaning of a sentence is a tensor contraction of word meanings and lives in a single sentence space~\cite{coecke2010}. Its diagrams compile into circuits, but the framework is not a generative language model.
+
+\paragraph{Trainable quantum language models.}
+\Cref{tab:related} summarises the models closest to our question.
+
+\begin{table}[!tb]
+  \centering\small
+  \caption{Trainable quantum language models related to this work.}
+  \label{tab:related}
+  \begin{tabularx}{\linewidth}{@{}P{0.19\linewidth}>{\hsize=0.9\hsize}L>{\hsize=1.1\hsize}L@{}}
+    \toprule
+    Work & Quantum component & Evidence reported \\
+    \midrule
+    QCSE~\cite{varmantchaonala2026}           & context-matrix angles, variational circuit, bit-wise readout of the centre word   & $85.8\%$ against $70.0\%$ for CBOW on 110 English sentences (20 Fulani sentences also tested), counting a prediction correct when half of its bits match \\
+    GPT on a quantum computer~\cite{liao2024} & circuits for the attention, feed-forward and residual parts of GPT and its pre-training & theoretical, without training experiments \\
+    Quixer~\cite{khatri2024}                  & quantum transformer built from linear combinations of unitaries                   & better perplexity for the classical transformer reference over ten runs on Penn Treebank, an English text benchmark \\
+    HyQuT~\cite{kong2025}                     & variational circuits replacing selected linear layers of a generative transformer & targeted replacements keep training stable, broad ones do not \\
+    QISA~\cite{kuznetsov2026}                 & quantum-inspired value transform in a GPT-1 style model                           & beats classical attention on error rates and loss in next-character prediction on Shakespeare with embeddings of size 4 or 16 \\
+    \bottomrule
+  \end{tabularx}
+\end{table}
+
+\section{Methods}
+\label{sec:methods}
+
+\paragraph{QCSE reimplementation.}
+We implemented QCSE from its equations (\cref{fig:models}a, Appendix~\ref{app:qcse}). A window of $n$ context words gives an $n\times n$ matrix built from word indices and positional decay. Its entries are loaded as $R_X$ and $R_Z$ angles on $m=\lceil\log_2 V\rceil$ qubits, followed by a trainable $R_X/R_Z/\mathrm{CRZ}$ ansatz and Pauli-$Z$ measurement. Our simulator matches an independent Qiskit reference to within $10^{-15}$. For 4,096-token WikiText-2, raw QCSE uses the latest 16 subword tokens, 12 qubits and 64 ansatz layers. The decoder multiplies the bit marginals to obtain token probabilities for next-token NLL, argmax and sampling.
+
+\begin{figure}[!tb]
+  \centering
+  \begin{subfigure}{\linewidth}
+    \centering
+    \begin{quantikz}[row sep=0.25cm, column sep=0.3cm]
+      \lstick{$\ket{0}$} & \gate{H} & \gate[style={fill=blue!8}]{R_X(c)} & \gate[style={fill=blue!8}]{R_Z(c')} & \ctrl{1} & \qw & \gate[style={fill=orange!15}]{R_X(\theta)} & \gate[style={fill=orange!15}]{R_Z(\theta')} & \ctrl{1} & \qw & \meter{} \\
+      \lstick{$\ket{0}$} & \gate{H} & \gate[style={fill=blue!8}]{R_X(c)} & \gate[style={fill=blue!8}]{R_Z(c')} & \targ{} & \ctrl{1} & \gate[style={fill=orange!15}]{R_X(\theta)} & \gate[style={fill=orange!15}]{R_Z(\theta')} & \gate[style={fill=orange!15}]{R_Z(\phi)} & \ctrl{1} & \meter{} \\
+      \lstick{$\ket{0}$} & \gate{H} & \gate[style={fill=blue!8}]{R_X(c)} & \gate[style={fill=blue!8}]{R_Z(c')} & \qw & \targ{} & \gate[style={fill=orange!15}]{R_X(\theta)} & \gate[style={fill=orange!15}]{R_Z(\theta')} & \qw & \gate[style={fill=orange!15}]{R_Z(\phi')} & \meter{}
+    \end{quantikz}
+    \caption{QCSE: context-matrix angles $c$ (blue, repeated over encoding layers) and trainable ansatz angles $\theta,\phi$ (orange, repeated $M$ times). Each qubit is measured in $Z$ and compared with one bit of the centre word.}
+  \end{subfigure}
+
+  \vspace{1.4em}
+  \begin{subfigure}{\linewidth}
+    \centering
+    \begin{tikzpicture}[
+      box/.style={draw, rounded corners=2pt, minimum height=0.9cm, align=center, font=\small},
+      q/.style={box, fill=orange!15},
+      c/.style={box, fill=blue!8},
+      >={Latex}]
+      \node[c] (ctx) {context\\$x_{t-128..t-1}$};
+      \node[c, right=0.45cm of ctx] (prep) {$\ket{\psi_0(C)}$\\count prior};
+      \node[q, right=0.45cm of prep] (h1) {$e^{-iH_1(C)}$};
+      \node[q, right=0.3cm of h1] (r1) {$R_1(C)$};
+      \node[q, right=0.3cm of r1] (h2) {$e^{-iH_2(C)}$};
+      \node[q, right=0.3cm of h2] (r2) {$R_2(C)$};
+      \node[q, right=0.3cm of r2] (h3) {$e^{-iH_3(C)}$};
+      \node[box, right=0.45cm of h3] (m) {Born\\$p_\theta(y\mid C)$};
+      \draw[->] (ctx) -- (prep);
+      \draw[->] (prep) -- (h1);
+      \draw[->] (h1) -- (r1);
+      \draw[->] (r1) -- (h2);
+      \draw[->] (h2) -- (r2);
+      \draw[->] (r2) -- (h3);
+      \draw[->] (h3) -- (m);
+      \node[c, below=0.55cm of h2, minimum height=0.6cm] (pool) {classical pooling: spectral shifts $s_\theta(C)$, phases $\alpha(C)$};
+      \draw[->] (ctx.south) |- (pool.west);
+      \foreach \n in {h1,r1,h2,r2,h3}
+        \draw[->, dashed] (\n.south |- pool.north) -- (\n.south);
+    \end{tikzpicture}
+    \caption{Hamiltonian predictor used for the 512-token studies. Three context-dependent low-rank Hamiltonians evolve a ten-qubit count-based state, with local phase rotations between stages. Measurement of the token register gives the prediction.}
+  \end{subfigure}
+  \caption{Two of the three model families: QCSE (a) and the Hamiltonian predictor (b). Blue: classical inputs or computation; orange: trainable quantum operations.}
+  \label{fig:models}
+\end{figure}
+
+\paragraph{Circuits with a classical output layer.}
+We replaced QCSE's fixed encoding by learned word embeddings mapped to rotation angles on eight qubits. After two circuit layers, a conventional neural output layer transforms local $X$, $Y$, $Z$ expectations into word probabilities. Six settings isolate the circuit's contribution: CRZ, $ZZ$ and $XX$ chains, local rotations only, a frozen CRZ circuit, and the identity. References were an MLP~\cite{bengio2003} and a two-layer BERT~\cite{devlin2019}, trained from scratch on the same word identifiers. Both tasks predict the same target words, from the four previous words (L4) or from two words on each side (L2R2).
+
+\paragraph{Hamiltonian predictors.}
+The last family predicts directly by measurement (\cref{fig:models}b, Appendix~\ref{app:ham}). The context prepares a state, which a learned Hermitian operator $H$ evolves before measurement of the token register. In the first study, a control removes input interference by replacing the state's density matrix with its diagonal. This control is trained from its own initialisation, so the comparison tests what it can learn without input coherence. The 512-token reference has nine token qubits, one auxiliary qubit, a count-based initial state and three rank-128 evolution stages. The 4,096-token model uses 12 token qubits and four auxiliary qubits, learned product-state preparation, and two rank-128 Hamiltonians with context-dependent energies and a bank of local phase rotations between them. Its MLP control learns the same types of context features independently and maps them to token probabilities with one hidden layer and a softmax. The parameter counts differ by $0.16\%$.
+
+\paragraph{Data and protocol.}
+Word-level studies used English sentence corpora, split by sentence group. The WikiText-2 studies~\cite{merity2016} use separate 512- and 4,096-token byte-pair vocabularies fitted on training articles. In the 4,096-token comparison, raw QCSE, the Hamiltonian and the MLP share 524,288 positions per epoch, the shuffled row order within each seed, batch size 512, Adam with constant learning rate 0.003 and 30,720 updates over 30 epochs. We select checkpoints by minimum validation NLL, with ties broken by sampling success and then earlier epoch. The final circuit benchmark reports the last epoch. WikiText results are on validation articles also used for model selection, and both test splits remain unscored. \Cref{tab:metrics} defines the metrics. Appendix~\ref{app:config} gives configurations.
+
+\begin{table}[!tb]
+  \centering\small
+  \caption{Metrics. NLL uses natural logarithms. $S$ is the expected accuracy of one draw, which is one measurement for the Hamiltonian predictor. A single measurement cannot deliver argmax, and $S$ differs from the geometric mean $e^{-\mathrm{NLL}}$.}
+  \label{tab:metrics}
+  \begin{tabularx}{\linewidth}{@{}llL@{}}
+    \toprule
+    Metric     & Definition                                                      & Used for                          \\
+    \midrule
+    NLL        & $-\frac1N\sum_t\log p_\theta(y_t\mid C_t)$, lower is better     & probabilistic word/subword models \\
+    bits per byte & $-\sum_t\log_2 p_\theta(y_t\mid C_t)$ per target byte        & byte-pair subword models          \\
+    top-$k$    & target among the $k$ most probable words                        & circuit benchmark ($k=1,5$)       \\
+    $S$        & $\frac1N\sum_t p_\theta(y_t\mid C_t)$, success of one draw      & probabilistic word/subword models \\
+    argmax     & top-1 accuracy of the full distribution                         & probabilistic word/subword models \\
+    half-bit   & at least half of the $m$ output bits match                      & QCSE, as published                \\
+    exact word & all $m$ thresholded bits match                                  & QCSE audit and sweep              \\
+    \bottomrule
+  \end{tabularx}
+\end{table}
+
+\section{Results}
+\label{sec:results}
+
+\paragraph{The QCSE metric does not measure word recovery.}
+Three findings came out of the audit and the full-corpus sweep (\cref{fig:summary}, \cref{tab:audit,tab:qcse-other}, Appendix~\ref{app:math}):
+\begin{itemize}
+  \item \emph{Metric.} Random bits already pass the half-bit criterion with probability $1/2$ for odd $m$, and $62.3\%$ for the ten bits of our audit. Frequency-ranked identifiers also make the bits unbalanced: on this miniature audit, a constant prior estimated from training targets scores $96.5\%$. QCSE after 50 epochs scores $56.1\%$, below random bits, and recovers no word exactly. In a separate pilot, training on shuffled labels gave the same test loss as training on true labels.
+  \item \emph{Inactive gates.} The first encoding $R_X$ acts on an eigenstate and only adds a global phase. The final diagonal ansatz gates cannot change $Z$ marginals, so at least 19 of 58 ansatz parameters receive no gradient from the data term.
+  \item \emph{Full scale.} With $V=10{,}864$ words on 14 qubits, the best of 44 configurations reaches $1.07\%$ exact-word test accuracy.
+\end{itemize}
+
+\begin{figure}[!tb]
+  \centering
+  \begin{subfigure}[t]{0.48\linewidth}
+    \centering
+    \begin{tikzpicture}
+      \begin{axis}[
+          width=\linewidth, height=4.5cm,
+          ybar, bar width=13pt,
+          ymin=0, ymax=115, ytick={0,25,50,75,100},
+          ylabel={accuracy (\%)},
+          symbolic x coords={half-bit,exact word}, xtick=data,
+          enlarge x limits=0.4,
+          tick label style={font=\scriptsize}, label style={font=\small},
+          nodes near coords, every node near coord/.append style={font=\scriptsize},
+          legend style={at={(0.5,-0.27)}, anchor=north, font=\scriptsize, legend columns=2},
+          grid=major, grid style={gray!15}]
+        \addplot[fill=orange!65, draw=orange!80!black] coordinates {(half-bit,56.1) (exact word,0)};
+        \addplot[fill=blue!45, draw=blue!70!black] coordinates {(half-bit,96.5) (exact word,22.8)};
+        \legend{QCSE,constant prior}
+      \end{axis}
+    \end{tikzpicture}
+    \caption{QCSE audit: permissive scoring versus exact recovery (57 test targets).}
+  \end{subfigure}\hfill
+  \begin{subfigure}[t]{0.48\linewidth}
+    \centering
+    \begin{tikzpicture}
+      \begin{axis}[
+          width=\linewidth, height=4.5cm,
+          ybar, bar width=9pt,
+          ymin=0, ymax=80, ytick={0,20,40,60},
+          ylabel={top-1 accuracy (\%)},
+          symbolic x coords={L4,L2R2}, xtick=data,
+          enlarge x limits=0.5,
+          tick label style={font=\scriptsize}, label style={font=\small},
+          nodes near coords, every node near coord/.append style={font=\scriptsize, rotate=90, anchor=west},
+          legend style={at={(0.5,-0.27)}, anchor=north, font=\scriptsize, legend columns=3},
+          ymajorgrids, grid style={gray!15}]
+        \addplot[fill=orange!65, draw=orange!80!black] coordinates {(L4,33.32) (L2R2,50.38)};
+        \addplot[fill=gray!35, draw=gray!70] coordinates {(L4,33.36) (L2R2,50.03)};
+        \addplot[fill=blue!45, draw=blue!70!black] coordinates {(L4,35.66) (L2R2,54.89)};
+        \legend{circuit,identity,MLP}
+      \end{axis}
+    \end{tikzpicture}
+    \caption{Circuits with classical output: two-seed validation means (252,120 targets).}
+  \end{subfigure}
+
+  \vspace{1.6em}
+  \begin{subfigure}[t]{0.48\linewidth}
+    \centering
+    \begin{tikzpicture}
+      \begin{axis}[
+          width=0.9\linewidth, height=4.1cm,
+          xbar, bar width=12pt, bar shift=0pt,
+          xmin=0, xmax=4.6, xtick={0,1,2,3,4},
+          xlabel={NLL (nats, lower is better)},
+          ytick={1,2,3}, yticklabels={MLP,dephased $H$,coherent $H$},
+          ymin=0.4, ymax=3.6,
+          tick label style={font=\scriptsize}, label style={font=\small},
+          nodes near coords, every node near coord/.append style={font=\scriptsize, anchor=west, xshift=2pt},
+          point meta=explicit symbolic,
+          xmajorgrids, grid style={gray!15}]
+        \addplot[fill=orange!65, draw=orange!80!black] coordinates {(3.597,3) [3.597]};
+        \addplot[fill=gray!35, draw=gray!70] coordinates {(3.668,2) [3.668]};
+        \addplot[fill=blue!45, draw=blue!70!black] coordinates {(2.621,1) [2.621]};
+      \end{axis}
+    \end{tikzpicture}
+    \caption{Word-level Hamiltonian: three-seed test means (8,192 targets).}
+  \end{subfigure}\hfill
+  \begin{subfigure}[t]{0.48\linewidth}
+    \centering
+    \begin{tikzpicture}
+      \begin{axis}[
+          width=0.9\linewidth, height=4.1cm,
+          xbar, bar width=9pt, bar shift=0pt,
+          xmin=0, xmax=10.5, xtick={0,2,4,6,8,10},
+          xlabel={NLL (nats, lower is better)},
+          ytick={1,2,3,4}, yticklabels={MLP,16-qubit $H$,bigram,raw QCSE},
+          ymin=0.4, ymax=4.6,
+          tick label style={font=\scriptsize}, label style={font=\small},
+          nodes near coords, every node near coord/.append style={font=\scriptsize, anchor=west, xshift=2pt},
+          point meta=explicit symbolic,
+          xmajorgrids, grid style={gray!15}]
+        \addplot[fill=gray!35, draw=gray!70] coordinates {(3.415,3) [3.415]};
+        \addplot[fill=orange!65, draw=orange!80!black] coordinates {(8.172,4) [8.172] (3.179,2) [3.179]};
+        \addplot[fill=blue!45, draw=blue!70!black] coordinates {(3.158,1) [3.158]};
+      \end{axis}
+    \end{tikzpicture}
+    \caption{WikiText-2 with a 4,096-token vocabulary. The trained models show three-seed validation means.}
+  \end{subfigure}
+  \caption{Main comparisons. Each panel uses a different task, so compare models only within a panel. In (b), circuit denotes CRZ for L4 and $ZZ$ for L2R2. The word and subword NLLs in (c,d) have different units of prediction. Detailed metrics appear in Appendix~\ref{app:results}.}
+  \label{fig:summary}
+\end{figure}
+
+\paragraph{With a classical output layer, the circuit adds little.}
+Across both tasks and both seeds, the MLP, with about twice the parameters of the circuits, leads on every reported metric (\cref{fig:summary}, Table~\ref{tab:robust}). Trained circuits stay within a few tenths of a percentage point of the identity. The $ZZ$ chain gains $0.36$ and $0.35$ top-5 points over identity in the left-only and bidirectional tasks, but the bidirectional interval includes zero, and its left-only NLL and top-1 effects change sign between seeds. CRZ and $ZZ$ chains define the same function class after a change of angles, so their ranking cannot reflect a difference in expressivity (Appendix~\ref{app:circuits}).
+
+Earlier cross-validation and held-out checks support this result (Table~\ref{tab:campaigns}). Over five folds and three seeds, a trained circuit beat identity by $0.23$ top-1 points at $2.7$ times the simulator cost, with gains in some folds and losses in others. At the learning rate shared by all models, the MLP and BERT-16 trailed both the circuit and the identity. After learning-rate selection, on a held-out left-only test with three seeds, the circuit and the identity stayed within $0.05$ top-1 points while the MLP led by about two points.
+
+Could optimisation itself be the obstacle? In 9,216 initial-gradient evaluations, gradients shrink with register size but stay clearly nonzero up to twelve qubits: we found no evidence of a barren plateau~\cite{mcclean2018,cerezo2021}, although trained states and larger registers were not probed.
+
+\paragraph{Hamiltonian learning works.}
+With 256 words and four context words, training lowers test NLL from $6.59$ to $3.60$, although bigram counts ($2.69$) and an MLP ($2.62$) do much better. Coherent inputs outperform separately trained dephased controls on word, symbol and digit tasks (Table~\ref{tab:tatoeba}).
+
+\begin{samepage}
+\paragraph{Similar top-1 accuracy at 4,096 tokens, with higher MLP sampling success.}
+The 16-qubit Hamiltonian and matched MLP both beat the bigram baseline on NLL and argmax accuracy (\cref{fig:summary,tab:wikitext-large}), but the Hamiltonian's sampling success only equals the bigram's. The MLP's sampling success is higher at every seed. The mean MLP-minus-Hamiltonian difference is $+4.67$ percentage points, with a paired article-bootstrap 95\% interval of $[+4.34,+4.96]$. The corresponding differences in argmax ($-0.25$ points, $[-0.92,+0.43]$) and NLL ($-0.021$ nats, $[-0.049,+0.009]$) have intervals that include zero.
+
+Whitespace-only tokens make up 1,713 of the 4,096 targets ($41.8\%$), and always emitting the single-space token scores $41.09\%$. On the 2,383 other targets, MLP argmax is $15.72\%$ against $14.52\%$ ($+1.20$ points, $[+0.14,+2.22]$) and its sampling success is $7.84\%$ against $4.73\%$ ($+3.11$ points, $[+2.62,+3.56]$). The Hamiltonian's small aggregate argmax lead comes from whitespace tokens. The MLP checkpoints are selected at epochs 3--4 and the Hamiltonian checkpoints at epochs 18--19. The MLP overfits after its selected epochs, with a final-epoch NLL above 9.1 at every seed. Sampled seed-11 continuations of both models remain incoherent.
+\par\end{samepage}
+
+\begin{table}[H]
+  \centering\small
+  \caption{Validation on 4,096 WikiText-2 targets from 60 articles. Trained models show means $\pm$ sample SD across seeds 11, 22 and 33 on the 4,096-token vocabulary. Count baselines use training statistics only. Always space assigns zero probability to every target other than the single-space token, so both NLL and bits per byte are infinite. QCSE sampling uses the product of bit marginals.}
+  \label{tab:wikitext-large}
+  \begin{tabular}{@{}lrrrr@{}}
+    \toprule
+    Predictor & NLL (nats) & Bits per byte & Sampling $S$ (\%) & Argmax (\%) \\
+    \midrule
+    Always space         & $\infty$        & $\infty$        & $41.09$           & $41.09$       \\
+    Training bigram      & $3.415$         & $2.269$         & $37.31$           & $44.97$       \\
+    \midrule
+    Raw QCSE             & $8.172\pm0.001$ & $5.430\pm0.001$ & $0.0404\pm0.0004$ & $3.74\pm0.63$ \\
+    16-qubit Hamiltonian & $3.179\pm0.008$ & $2.112\pm0.005$ & $37.32\pm0.18$ & $49.32\pm0.07$ \\
+    Matched MLP          & $3.158\pm0.013$ & $2.098\pm0.008$ & $41.99\pm0.30$ & $49.07\pm0.18$ \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\paragraph{Raw QCSE learns little on the same task.}
+Across seeds, QCSE validation NLL falls from $8.319$ at initialisation to $8.172$, close to the uniform baseline of $\log(4096)=8.318$. Argmax accuracy on non-whitespace targets is $0.056\%$. Bigram counts, the Hamiltonian and the MLP all outperform raw QCSE on NLL, sampling and argmax (\cref{fig:summary,tab:wikitext-large}).
+
+\paragraph{Design changes at 512 tokens.}
+Retained steps raised quantum validation sampling success from $5.68\%$ to $28.52\%$ for the three-seed reference, while the equally exposed MLP rose from $24.14\%$ to $39.45\%$ (\cref{fig:progress}). Always emitting a space already scores $30.05\%$. At the reference endpoint, argmax accuracy is $44.10\%$ for the Hamiltonian and $50.35\%$ for the MLP, with an NLL gap of $0.24$ nats. Sequential token loading, streamed context blocks and Hamiltonian factor normalisation did not improve on their controls (Table~\ref{tab:rejected}).
+
+\section{Discussion and conclusion}
+\label{sec:discussion}
+
+In our noiseless simulations, no trainable quantum component clearly beat its classical comparison: trained circuits stayed within a few tenths of a point of the identity and trailed the learning-rate-tuned MLP, and Hamiltonian predictors tied or trailed matched MLPs. Most gains of the quantum recipes came from inputs and training exposure: learned embeddings, product-state and count-based initial states, context pooling and broader data coverage. The product-state input alone raised $S$ from $5.7\%$ to $21.8\%$ at 512 tokens, whereas changes to the quantum dynamics, such as adaptive energies and a third stage, added smaller gains. Even so, the dephasing ablation links part of the improvement to input coherence.
+
+The 4,096-token comparison shows how whitespace can dominate aggregate accuracy, and the QCSE audit why controls must share the target and metric: a half-bit criterion can reward label statistics without recovering words.
+
+Several limitations qualify these results. The 4,096-token comparison holds targets and training exposure fixed, but raw QCSE uses a 16-token context and 2,240 parameters against up to 128 tokens and about 35.5 million parameters for the Hamiltonian and MLP: it is a reference point, not a capacity-matched control. The paired intervals resample validation articles after averaging per-target differences over seeds, so they treat the three seeds as fixed. Because validation also served for checkpoint and architecture decisions, its scores may be optimistic. The 512- and 4,096-token studies differ in tokenisation, architecture and training coverage and should not be compared directly. Finally, we give no hardware estimate, which would require gate decompositions and state-preparation costs for the simulated Hamiltonians.
+
+A direct test of the semiotic hypothesis would classify relations between contextualised words, comparing Pauli and classical output layers under the same symmetry, inclusion-reversal and double-negation constraints.
+
+\FloatBarrier
+\begin{samepage}
+\section*{Acknowledgements}
+We thank Zeno Toffano for proposing and supervising this subject, and Amazigh Hall, a fellow CentraleSupélec student, for presenting his work from last year on quantum semantics applied to information retrieval. The larger simulation campaigns ran on a DGX A100 server using 10\,GB and 40\,GB GPU slices. Large language model assistants were used for literature search, code and drafting. All numbers were checked against the experiment records.
+\par\end{samepage}
+
+\bibliographystyle{unsrt}
+\ifdefined\bodyonlyflag\else
+  \bibliography{references}
+\fi
+
+\ifdefined\bodyonlyflag\else
+  \clearpage
+  \appendix
+
+  \section{Mathematical details}
+  \label{app:math}
+
+  \subsection{QCSE encoding and readout}
+  \label{app:qcse}
+  For a window of $n$ context words with dictionary indices $\mathrm{idx}_i$ and $V$ vocabulary words, let $\vartheta_i=2\pi\,\mathrm{idx}_i/V$. The main QCSE context matrix is
+  \begin{equation}
+    C_{ij}=e^{-\alpha|i-j|}\sin(\omega\vartheta_i)\cos(\omega\vartheta_j)+\vartheta_i ,
+  \end{equation}
+  where $i,j$ are positions in the window, $\alpha$ sets the positional decay and $\omega$ is an angular frequency. Its $n^2$ entries are read row by row, zero-padded, and split into
+  \begin{equation}
+    L=\left\lceil \frac{n^2}{2m}\right\rceil \ \text{encoding layers of $2m$ angles},\qquad m=\lceil\log_2 V\rceil ,
+  \end{equation}
+  two angles per qubit. After an initial Hadamard on each qubit, every layer applies $R_X$ then $R_Z$ to each qubit and a chain of adjacent CNOTs. The ansatz repeats $M$ times trainable $R_X$, $R_Z$ and a CRZ chain. The output is the vector of marginals
+  \begin{equation}
+    P(b_q=1)=\tfrac12\bigl(1-\langle Z_q\rangle\bigr),\qquad q=1,\dots,m,
+  \end{equation}
+  trained with binary cross-entropy against the bits of the centre word.
+
+  The matrix depends on arbitrary dictionary indices, so relabelling the vocabulary changes the input. It is a numerical feature map, not a semantic Hamiltonian.
+
+  \paragraph{Inactive gates.}
+  Since $\ket{+}$ is an eigenstate of $X$, $R_X(a)\ket{+}=e^{-ia/2}\ket{+}$: the first-layer $R_X$ angles only add a global phase. For any diagonal unitary $D$, $D^\dagger Z_q D=Z_q$, so the final $R_Z$ and CRZ block of the ansatz cannot change any $Z$ marginal. For $m=10$ and $M=2$ this leaves at least 19 of the 58 ansatz angles without data gradient.
+
+  \paragraph{Chance level of the half-bit criterion.}
+  If the $m$ predicted bits are independent and uniform, the probability that at least $\lceil m/2\rceil$ of them match is $1/2$ for odd $m$, as for the published $m=7$ (English) and $m=5$ (Fulani):
+  \begin{equation}
+    2^{-7}\textstyle\sum_{k=4}^{7}\binom{7}{k}=\tfrac{64}{128}=\tfrac12,\qquad 2^{-5}\sum_{k=3}^{5}\binom{5}{k}=\tfrac{16}{32}=\tfrac12.
+  \end{equation}
+  For even $m$, the criterion includes the tie, giving chance success $\tfrac12+2^{-m-1}\binom{m}{m/2}$, which is $62.3\%$ for the ten bits of our audit. The exact word is recovered with probability $2^{-m}$. With frequency-ranked identifiers the high-order bits of frequent words are mostly zero, which a constant prior exploits.
+
+  \paragraph{Marginals are not the Born distribution.}
+  Scoring a valid word $w$ with binary code $b(w)$ from independent marginals $p_q$ gives
+  \begin{equation}
+    \log P(w)=\mathrm{const}+\textstyle\sum_q b_q(w)\log\frac{p_q}{1-p_q},
+  \end{equation}
+  a fixed linear head on the log-odds. Different joint states share the same marginals, so this readout discards correlations that the joint Born distribution would use.
+
+  \subsection{Circuit equivalences}
+  \label{app:circuits}
+  With $R_P(a)=e^{-iaP/2}$, the controlled $R_Z$ gate satisfies
+  \begin{equation}
+    \mathrm{CRZ}_{ct}(g)=R_{Z,t}(g/2)\,R_{ZZ,ct}(-g/2).
+  \end{equation}
+  When each layer also contains free local $R_Z$ angles, the map from CRZ to $ZZ$ parameters is invertible, so both chains define the same set of unitaries. Only their initialisation and optimisation coordinates differ.
+
+  \subsection{Hamiltonian predictors}
+  \label{app:ham}
+  \paragraph{First model.}
+  With $W$ previous words, the fixed amplitudes
+  \begin{equation*}
+    \tilde\psi_j(C)=\textstyle\sum_{a=0}^{W-1}\sqrt{0.7^a}\,i^a\,\mathbf 1[w_{t-1-a}=j]
+  \end{equation*}
+  are normalised to $\psi_C$, and
+  \begin{equation}
+    p_\theta(y\mid C)=\bigl|(e^{-iH_\theta}\psi_C)_y\bigr|^2,\qquad H_\theta=H_\theta^\dagger .
+  \end{equation}
+  All $d^2$ real coordinates of $H$ are trained ($d=256$). With $U=e^{-iH_\theta}$, the dephased control replaces $\psi\psi^\dagger$ by its diagonal before evolution:
+  \begin{equation}
+    p_{\text{coh}}(y)=\Bigl|\textstyle\sum_j U_{yj}\psi_j\Bigr|^2,\qquad
+    p_{\text{deph}}(y)=\textstyle\sum_j |U_{yj}|^2|\psi_j|^2 .
+  \end{equation}
+
+  \paragraph{Three-stage model for 512 tokens.}
+  Tokens are byte-pair identifiers, $V=512$, so nine qubits hold the token and one auxiliary qubit is added ($D=1024$). The initial state is built from smoothed training bigram counts:
+  \begin{equation}
+    \ket{\psi_0(C)}=\sum_{y}\sqrt{q(y\mid x_{t-1})}\,\ket{y}\ket{0},\qquad
+    q(y\mid x)=\frac{n_{xy}+10\,\hat p(y)}{\sum_z n_{xz}+10},
+  \end{equation}
+  where $n_{xy}$ counts training transitions and $\hat p$ is the training unigram distribution. Each stage $\ell$ has a rank-128 Hamiltonian with context-dependent energies,
+  \begin{equation}
+    H_\ell(C)=Q_\ell\diag\bigl(e_\ell+s_\theta(C)\bigr)Q_\ell^\dagger,\qquad Q_\ell\in\mathbb C^{1024\times128},\ Q_\ell^\dagger Q_\ell=I,
+  \end{equation}
+  and local phases $R_\ell(C)=\bigotimes_{k=1}^{10}R_Z(\alpha_{\ell k}(C))$ separate the stages:
+  \begin{equation}
+    p_\theta(y\mid C)=\sum_{a\in\{0,1\}}\bigl|\bra{y,a}e^{-iH_3(C)}R_2(C)e^{-iH_2(C)}R_1(C)e^{-iH_1(C)}\ket{\psi_0(C)}\bigr|^2 .
+  \end{equation}
+  The shifts $s_\theta(C)$ and angles $\alpha(C)$ come from a classical pooling of the context with learned position weights and a 16-dimensional query/key selector. Zero energies reproduce the bigram baseline exactly.
+
+  \paragraph{Two-stage model for 4,096 tokens.}
+  The two Hamiltonians have the same spectral form, with $Q_\ell\in\mathbb C^{65{,}536\times128}$ and a shared contextual shift $s_\theta(C)$. The context pools learned token features from the last token, the preceding 15 tokens and the older positions. It supplies angles $\beta_k(C)$ for the initial state $\ket{\psi_0(C)}=\bigotimes_{k=1}^{16}R_Y(\beta_k(C))\ket{0}$ and angles for one $R_Z$ bank $R_1(C)$. The Born probability is
+  \begin{equation}
+    p_\theta(y\mid C)=\sum_{a=0}^{15}\bigl|\bra{y,a}e^{-iH_2(C)}R_1(C)e^{-iH_1(C)}\ket{\psi_0(C)}\bigr|^2 .
+  \end{equation}
+  The MLP concatenates the 65,536 real product-state amplitudes, 16 phase angles and 128 spectral shifts, then applies a $65{,}680\to480\to4{,}096$ network with a tanh hidden layer and a softmax output.
+
+
+  \section{Extended results}
+  \label{app:results}
+
+  \subsection{QCSE}
+
+  \begin{table}[H]
+    \centering\small
+    \caption{QCSE audit on a miniature corpus (window 4, ten qubits, two ansatz layers, 177 training and 57 test targets from disjoint sentence groups, 50 epochs at learning rate $3\times10^{-4}$).}
+    \label{tab:audit}
+    \begin{tabular}{@{}lrrrr@{}}
+      \toprule
+      Model                        & Test BCE & Bit acc. (\%) & Exact word (\%) & Half-bit (\%) \\
+      \midrule
+      QCSE, initial                & 0.7283   & 47.4          & 0.0             & 54.4          \\
+      QCSE, epoch 50               & 0.7200   & 47.9          & 0.0             & 56.1          \\
+      constant training bit prior  & 0.5029   & 74.7          & 22.8            & 96.5          \\
+      mean of context bits         & 2.6731   & 64.4          & 0.0             & 93.0          \\
+      linear model on context bits & 0.4964   & 73.5          & 15.8            & 94.7          \\
+      \bottomrule
+    \end{tabular}
+  \end{table}
+
+  \begin{table}[H]
+    \centering\small
+    \caption{Other QCSE studies.}
+    \label{tab:qcse-other}
+    \begin{tabularx}{\linewidth}{@{}P{0.42\linewidth}L@{}}
+      \toprule
+      Study                                                                                          & Outcome                                                                                                                            \\
+      \midrule
+      Ordering pilot: 19 configurations $\times$ 3 seeds, 729-word alphabetical vocabulary, window 8 & word indices, layer order and gate order mostly change the initial state, and no quantum run recovers an exact word                    \\
+      Shuffled training labels, same pilot                                                           & test BCE $0.7203\pm0.0101$ against $0.7214\pm0.0095$ with~true~labels                                                              \\
+      Full-corpus sweep: 44 configurations of learning rate, $\alpha$, window, depth and batch size  & best ($\alpha=1$, learning rate $3\times10^{-4}$, window 2, 64 layers): $1.121\%$ validation and $1.068\%$ test exact-word accuracy \\
+      \bottomrule
+    \end{tabularx}
+  \end{table}
+
+  \subsection{Circuits with classical output layers}
+
+  \begin{table}[H]
+    \centering\small
+    \caption{Exploratory DGX A100 campaigns before the final circuit benchmark (10\,GB slices, at most four concurrent jobs). Corpus of 202,172 sentences, $V=10{,}864$.}
+    \label{tab:campaigns}
+    \begin{tabularx}{\linewidth}{@{}P{0.4\linewidth}L@{}}
+      \toprule
+      Campaign and design & Main lesson \\
+      \midrule
+      Timed cross-validation: 90 fits, 6 models $\times$ 5 folds $\times$ 3 seeds, up to $50\times5{,}000$ draws & trained circuit $+0.23$ top-1 points over identity at $2.7\times$ the cost, fold averages of both signs. QCSE ($7.89\%$) stays below the training-frequency baseline ($7.96\%$) \\
+      Follow-up: 258 fits (learning-rate selection, then 5 folds $\times$ 3 seeds) and 30 held-out refits, both tasks & MLP-32 beats BERT-32 in every paired fit. Held-out left-only top-1 is $33.43\%$ (CRZ) against $33.47\%$ (identity), for 132 against 7.4 median minutes per fit \\
+      Gradient probes: 288 conditions, 2 to 12 qubits, depths 2 and 8, two initialisation scales & initial gradients shrink with size but stay clearly nonzero \\
+      \bottomrule
+    \end{tabularx}
+  \end{table}
+
+  \begin{table}[H]
+    \centering\small
+    \caption{Final comparison of circuits with a classical output layer, means over seeds 47 and 48 on the same 252,120 validation targets. Accuracies in \%. The suffix 32 gives the width of the classical models, and q8 circuits use eight qubits.}
+    \label{tab:robust}
+    \begin{tabular}{@{}lrrrrrrr@{}}
+      \toprule
+                    &         & \multicolumn{3}{c}{Left-only (L4)} & \multicolumn{3}{c}{Bidirectional (L2R2)}                                                                      \\
+      \cmidrule(lr){3-5}\cmidrule(l){6-8}
+      Model         & Params  & NLL                                & top-1                                    & top-5          & NLL             & top-1          & top-5          \\
+      \midrule
+      MLP-32        & 368,880 & \textbf{3.2487}                    & \textbf{35.66}                           & \textbf{61.46} & \textbf{2.2064} & \textbf{54.89} & \textbf{77.45} \\
+      BERT-32       & 385,394 & 3.3304                             & 34.08                                    & 59.55          & 2.3080          & 51.72          & 75.55          \\
+      q8 CRZ        & 186,190 & 3.4664                             & 33.32                                    & 58.12          & 2.4684          & 50.23          & 73.60          \\
+      q8 identity   & 186,144 & 3.4708                             & 33.36                                    & 57.94          & 2.4779          & 50.03          & 73.53          \\
+      q8 local      & 186,176 & 3.4711                             & 33.19                                    & 57.95          & 2.4811          & 49.99          & 73.45          \\
+      q8 frozen CRZ & 186,144 & 3.4744                             & 33.52                                    & 57.90          & 2.4699          & 50.10          & 73.63          \\
+      q8 $XX$       & 186,190 & 3.4655                             & 33.38                                    & 58.12          & 2.4853          & 50.04          & 73.48          \\
+      q8 $ZZ$       & 186,190 & 3.4685                             & 33.26                                    & 58.30          & 2.4572          & 50.38          & 73.87          \\
+      \bottomrule
+    \end{tabular}
+  \end{table}
+
+  \paragraph{Paired effects.}
+  With 10,000 paired seed and sentence bootstrap draws (nominal $95\%$, uncorrected):
+  \begin{itemize}
+    \item $ZZ$ against identity changes top-5 by $+0.36$ points $[+0.24,+0.50]$ left-only and $+0.35$ points $[-0.01,+0.69]$ bidirectional;
+    \item left-only CRZ against frozen CRZ improves NLL by $0.008$ and top-5 by $0.22$ points but lowers top-1 by $0.20$ points, with the same signs in both seeds.
+  \end{itemize}
+
+  \subsection{Hamiltonian predictors}
+
+  \begin{table}[H]
+    \centering\small
+    \caption{Hamiltonian learning on word and toy tasks, scored on test sets. Means are over three confirmation seeds for Tatoeba and five seeds for toy tasks. Modular composition predicts $(a+b)\bmod 16$ by applying $U^\dagger D_bU$ to $\ket{a}$, with $D_b$ diagonal. The digit task loads normalised pixel amplitudes of UCI handwritten digits on six qubits and measures four.}
+    \label{tab:tatoeba}
+    \begin{tabular}{@{}llrrr@{}}
+      \toprule
+      Task                                             & Model                  & NLL    & $S$ (\%) & Argmax (\%) \\
+      \midrule
+      \multirow{6}{*}{\shortstack[l]{Tatoeba, 256 words,                                                          \\4 context words, 8 qubits}}
+                                                       & initial coherent $H$   & 6.5861 & 1.91     & 2.57        \\
+                                                       & trained coherent $H$   & 3.5974 & 6.76     & 24.21       \\
+                                                       & retrained dephased $H$ & 3.6683 & 5.71     & 19.51       \\
+                                                       & MLP, 64,852 parameters & 2.6205 & 24.77    & 38.29       \\
+                                                       & all-training bigram    & 2.6877 & 19.90    & 34.46       \\
+                                                       & unigram                & 4.2408 & 4.55     & 16.98       \\
+      \midrule
+      \multirow{2}{*}{modular composition, 16 symbols} & coherent $H$           &        &          & 100.00      \\
+                                                       & dephased $H$           &        &          & 8.33        \\
+      \addlinespace
+      \multirow{3}{*}{handwritten digits, 6 qubits}    & coherent $H$           &        &          & 91.96       \\
+                                                       & dephased $H$           &        &          & 61.88       \\
+                                                       & MLP                    &        &          & 95.43       \\
+      \bottomrule
+    \end{tabular}
+  \end{table}
+
+  \begin{table}[H]
+    \centering\small
+    \caption{Ideas rejected by their controls (validation NLL, reference in brackets or after ``against'').}
+    \label{tab:rejected}
+    \begin{tabularx}{\linewidth}{@{}lL@{}}
+      \toprule
+      Idea                                            & Outcome                                                    \\
+      \midrule
+      quantum walk on a co-occurrence graph           & 4.296 against 3.462 for classical directed propagation \\
+      coherent separation of recent and older context & 3.566 against 3.488 for an incoherent mixture of the two           \\
+      sequential token-ordered loading                & 3.117 [product state 2.967], 3.4 h per fit                 \\
+      learned measurement basis                       & 2.92786 [2.92811], no useful change                        \\
+      training directly for sampling success          & $S$ 34.36\% but NLL 8.10 and repetitive text               \\
+      streaming context blocks through Hamiltonians   & 3.298 [pooled 2.973]                                       \\
+      fourth stage rather than wider stages           & 2.40905 [width-matched 2.41051], interval includes zero    \\
+      normalised Hamiltonian factors                  & 2.664 [2.432]                                              \\
+      \bottomrule
+    \end{tabularx}
+  \end{table}
+
+  \begin{figure}[H]
+    \centering
+    \begin{tikzpicture}
+      \begin{axis}[
+          width=0.95\linewidth, height=6.2cm,
+          ylabel={validation sampling success $S$ (\%)},
+          xtick={1,...,13},
+          xticklabels={first BPE, product state, $4\times$ data, rank 128, $16\times$ data, adaptive energies, count prior, learned positions, content selector, 3 stages, $64\times$ pool, 90 epochs, 4 stages},
+          xticklabel style={rotate=40, anchor=east, font=\footnotesize},
+          ymin=0, ymax=45,
+          grid=major, grid style={gray!20},
+          legend style={at={(0.98,0.03)}, anchor=south east, font=\footnotesize}, legend cell align=left,
+          mark size=2pt]
+        \addplot[thick, color=orange!80!black, mark=*] coordinates {
+            (1,5.6766) (2,21.7866) (3,23.1717) (4,23.1977) (5,24.4218) (6,25.7671)
+            (7,25.5062) (8,26.5720) (9,27.2865) (10,28.0155) (11,28.5212)};
+        \addlegendentry{quantum (Hamiltonian)}
+        \addplot[thick, color=blue!70!black, mark=square*] coordinates {
+            (1,24.1354) (2,26.4831) (3,30.8438) (4,31.0354) (5,36.6629) (6,38.4370)
+            (7,39.4128) (8,39.4128) (9,39.4128) (10,39.4128) (11,39.4503)};
+        \addlegendentry{classical MLP control}
+        \addplot[thick, dashed, color=orange!80!black, mark=o, mark options={solid}, forget plot] coordinates {
+            (11,28.5212) (12,29.2049) (13,30.0159)};
+        \addplot[thick, dashed, color=blue!70!black, mark=square, mark options={solid}, forget plot] coordinates {
+            (11,39.4503) (12,42.4370) (13,42.3979)};
+        \addplot[gray, densely dotted, thick, domain=1:13] {23.1581};
+        \addlegendentry{bigram counts}
+        \addplot[gray, densely dashdotted, thick, domain=1:13] {30.054};
+        \addlegendentry{always space}
+      \end{axis}
+    \end{tikzpicture}
+    \caption{Design steps of the Hamiltonian predictor on WikiText-2 subwords (512 tokens, 128-token context). Sampling success is $S=\frac1N\sum_t p_\theta(y_t\mid C_t)$, the expected probability of sampling the correct token (Born-rule readout for the Hamiltonian). Higher is better. Each step shows its quantum model and its strongest equally exposed MLP control. Steps 1 to 11 were retained on validation NLL, so $S$ can dip, as at the count prior. Steps 7 to 11 are three-seed means. The dashed steps 12 and 13 are single-seed explorations that were not adopted, and step 11 is the reference. Since steps change data or recipe, only vertical gaps are like-for-like comparisons.}
+    \label{fig:progress}
+  \end{figure}
+
+  \paragraph{Context length and generation.}
+  With the expanded 512-token training pool, the full 128-token context beat a retrained 16-token model on NLL ($-0.012$, interval $[-0.020,-0.005]$), with slightly lower sampling success and argmax. A 64-token continuation sampled from the seed-22 Hamiltonian for the prompt ``The history of'' begins: \emph{``its first game ream , butvarBan7 was an untrHMNmanedthe Pecr8 Germania , New Ingaglas an delfirst there is''}.
+
+  \clearpage
+  \section{Experimental configurations}
+  \label{app:config}
+
+  \begin{table}[H]
+    \centering\footnotesize
+    \caption{Data of each study. Splits are by sentence or article group. Numbers count prediction targets. The WikiText-2 (512) training targets are drawn from a pool, and the WikiText-2 test splits are not scored.}
+    \label{tab:config-data}
+    \setlength{\tabcolsep}{3pt}
+    \begin{tabularx}{\linewidth}{@{}lLlllrrr@{}}
+      \toprule
+      Study              & Corpus                     & Context         & Vocabulary & Qubits  & Train     & Validation & Test  \\
+      \midrule
+      QCSE audit         & 1,000 phrases              & 4 words         & corpus     & 10      & 177       & --         & 57    \\
+      QCSE sweep         & phrases, cleaned sentences & 2 to 8 words    & 10,864     & 14      & \multicolumn{3}{l}{grouped split} \\
+      Circuit campaigns  & 202,172 sentences          & L4, L2R2        & 10,864     & 2 to 14 & \multicolumn{3}{l}{3 or 5 folds, 20\% outer test} \\
+      Final circuits     & 202,172 sentences          & L4, L2R2        & 10,864     & 8       & 1,014,085 & 252,120    & unused \\
+      Tatoeba $H$        & 246,072 sentences          & 4 words         & 255 + UNK  & 8       & 32,768    & 4,096      & 8,192 \\
+      WikiText-2 (512)   & raw articles               & 128 tokens      & 512 BPE    & 10      & 2,097,152 & 4,096      & 8,192 \\
+      WikiText-2 (4,096) & raw articles               & 128 / 16 tokens & 4,096 BPE  & 16 / 12 & 524,288   & 4,096      & 8,192 \\
+      \bottomrule
+    \end{tabularx}
+  \end{table}
+
+  \begin{table}[H]
+    \centering\footnotesize
+    \caption{Training of each study. Draws are sampled with replacement unless stated. Tatoeba and both WikiText-2 studies also clip gradients at 5 and compute in float64. A100 slices have 10\,GB unless specified.}
+    \label{tab:config-train}
+    \setlength{\tabcolsep}{4pt}
+    \begin{tabularx}{\linewidth}{@{}lLLll@{}}
+      \toprule
+      Study              & Budget                                                                          & Optimiser                                                & Seeds           & Hardware    \\
+      \midrule
+      QCSE audit         & 50 epochs                                                                       & Adam on SPSA gradients, lr~$3\times10^{-4}$, BCE with L2 & 11              & CPU         \\
+      QCSE sweep         & 10 sampled epochs, batch 16~to~256                                              & lr $3\times10^{-4}$ to $10^{-3}$                         & 42              & A100        \\
+      Circuit campaigns  & $50\times5{,}000$ to $100\times20{,}000$ draws                                  & Adam, learning-rate grid                                 & 1 to 3 per fold & A100 slices \\
+      Final circuits     & $100\times20{,}000$ draws, batch 64                                             & Adam, lr 0.003                                           & 47, 48          & A100 slice  \\
+      Tatoeba $H$        & 30 epochs, batch 512                                                            & Adam, lr 0.001 ($H$), 0.003~(MLP)                        & 61 to 63        & CPU         \\
+      WikiText-2 (512)   & 30 epochs of 524,288 positions without replacement, 30,720 updates, batch 512 & Adam, lr 0.003 (MLP: cosine decay to 0.0003)               & 11, 22, 33      & A100 slice  \\
+      WikiText-2 (4,096) & 30 full passes, 30,720 updates, batch 512                                       & Adam, constant lr 0.003 for all three models             & 11, 22, 33      & 10 / 40\,GB \\
+      \bottomrule
+    \end{tabularx}
+  \end{table}
+
+  The 512-token Hamiltonian has 1,073,900 real parameters and its MLP control has 750,460. At 4,096 tokens, the Hamiltonian and MLP have 35,520,800 and 35,463,168 parameters and use 128-token contexts on 10\,GB slices. Raw QCSE has 2,240 parameters and uses 16-token contexts on 40\,GB slices. In the WikiText-2 (4,096) row of \cref{tab:config-data}, the first value of the context and qubit columns refers to the Hamiltonian and the second to QCSE. Circuit model sizes are in Table~\ref{tab:robust}. The byte-pair vocabularies encode source text using learned subwords and individual bytes.
+\fi
+
+\end{document}
